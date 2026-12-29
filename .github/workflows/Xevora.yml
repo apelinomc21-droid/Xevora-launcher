@@ -1,0 +1,38 @@
+name: Build Xevora APK
+on:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ZalithLauncher/ZalithLauncher2
+          ref: 026852f08f36d0892684ebebc4425cc9dfdbc8e9
+          path: src
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build
+        run: |
+          cd src
+          git apply ../xevora.patch
+          ndk=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$ndk" ]; then
+            sdkmanager --install "ndk;27.0.12077973"
+            ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+          fi
+          export ANDROID_NDK_HOME="$ndk"
+          chmod +x gradlew
+          ./gradlew ZalithLauncher:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xevora-apk
+          path: src/ZalithLauncher/build/outputs/apk/debug/*.apk
