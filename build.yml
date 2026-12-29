@@ -1,0 +1,47 @@
+name: Build Xevora Launcher
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, label: 64bit }
+          - { arch: arm, label: 32bit }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: RussoViller/Cryogenic-Launcher
+          ref: 8ac02c6be8b64db1daa5dbf29c8ccecb25f5c29e
+          path: src
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-linux-android,armv7-linux-androideabi' }
+      - name: cargo-ndk, Android SDK, alat
+        run: |
+          curl -sL https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-gnu-v4.1.2.tgz | tar xz -C "$HOME/.cargo/bin" --strip-components=1
+          chmod +x "$HOME/.cargo/bin"/cargo-ndk*
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" --install "ndk;25.2.9519653" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/25.2.9519653" >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil
+          mkdir -p "$HOME/.android" && cp src/.github/ci/debug.keystore "$HOME/.android/debug.keystore"
+      - name: Ubah menjadi Xevora
+        run: /usr/bin/python3 -I xevora.py src
+      - name: Build APK
+        env:
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+        run: cd src && chmod +x gradlew && ./gradlew :CryogenicLauncher:assembleRelease -Darch=${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XevoraLauncher-1.0.0-${{ matrix.label }}
+          path: src/CryogenicLauncher/build/outputs/apk/release/*.apk
+          if-no-files-found: error
