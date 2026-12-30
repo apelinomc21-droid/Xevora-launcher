@@ -1,47 +1,89 @@
 name: Build Xevora Launcher
+
 on:
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Commit Cryogenic r2.1.2 yang dipakai sebagai dasar
+  BASE_COMMIT: 8ac02c6be8b64db1daa5dbf29c8ccecb25f5c29e
+
 jobs:
   build:
-    name: ${{ matrix.label }}
+    name: APK ${{ matrix.abi }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, label: 64bit }
-          - { arch: arm, label: 32bit }
+          - arch: arm64
+            abi: 64bit-arm64-v8a
+          - arch: arm
+            abi: 32bit-armeabi-v7a
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+
+      - name: Ambil source Cryogenic
+        uses: actions/checkout@v4
         with:
           repository: RussoViller/Cryogenic-Launcher
-          ref: 8ac02c6be8b64db1daa5dbf29c8ccecb25f5c29e
+          ref: ${{ env.BASE_COMMIT }}
           path: src
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: 'aarch64-linux-android,armv7-linux-androideabi' }
-      - name: cargo-ndk, Android SDK, alat
+
+      - name: Ubah menjadi Xevora Launcher
         run: |
-          curl -sL https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-gnu-v4.1.2.tgz | tar xz -C "$HOME/.cargo/bin" --strip-components=1
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          python3 -m pip install --quiet --break-system-packages pillow
+          python3 rebrand.py src icon.png
+
+      - name: Simpan source yang sudah diubah (wajib GPL-3.0)
+        if: matrix.arch == 'arm64'
+        run: tar --exclude=.git -czf XevoraLauncher-3.9.4-source.tar.gz src
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Pasang cargo-ndk dan Android SDK
+        run: |
+          curl -sL https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-gnu-v4.1.2.tgz |
+            tar xz -C "$HOME/.cargo/bin" --strip-components=1
           chmod +x "$HOME/.cargo/bin"/cargo-ndk*
-          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDK" --licenses > /dev/null || true
-          "$SDK" --install "ndk;25.2.9519653" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;25.2.9519653" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/25.2.9519653" >> "$GITHUB_ENV"
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil
-          mkdir -p "$HOME/.android" && cp src/.github/ci/debug.keystore "$HOME/.android/debug.keystore"
-      - name: Ubah menjadi Xevora
-        run: /usr/bin/python3 -I xevora.py src
+
       - name: Build APK
+        working-directory: src
         env:
           OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
-        run: cd src && chmod +x gradlew && ./gradlew :CryogenicLauncher:assembleRelease -Darch=${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: XevoraLauncher-1.0.0-${{ matrix.label }}
-          path: src/CryogenicLauncher/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+        run: |
+          chmod +x gradlew
+          ./gradlew :CryogenicLauncher:assembleRelease -Darch=${{ matrix.arch }} --stacktrace
+
+      - name: Tanda tangani APK (kunci uji publik)
+        run: |
+          apk=$(ls src/CryogenicLauncher/build/outputs/apk/release/*.apk | head -n 1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
+            --ks src/.github/ci/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android \
+            --out "XevoraLauncher-3.9.4-${{ matrix.abi }}.apk" "$apk"
+
+      - name: Upload ke Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v3.9.4 >/dev/null 2>&1 || \
+            gh release create v3.9.4 --title "Xevora Launcher 3.9.4" \
+              --notes "Unofficial modified version of Zalith Launcher 2, based on Cryogenic Launcher by RussoViller. GPL-3.0." || true
+          gh release upload v3.9.4 XevoraLauncher-* --clobber
