@@ -1,0 +1,45 @@
+name: Xevora Launcher 32 dan 64 bit
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm,   bit: 32bit }
+          - { arch: arm64, bit: 64bit }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ambil kode Zalith Launcher 2
+        run: git clone --recursive --depth 1 https://github.com/ZalithLauncher/ZalithLauncher2 zl
+      - name: Ganti nama dan ikon
+        run: |
+          python3 - <<'PY'
+          import re, pathlib, shutil
+          p = pathlib.Path('zl/ZalithLauncher/gradle.properties')
+          if not p.exists(): p = pathlib.Path('zl/gradle.properties')
+          s = p.read_text(); print(s)
+          s, n = re.subn(r'(?mi)^(\s*\w*name\w*\s*=).*(Zalith|ZL).*$', r'\1Xevora Launcher (Unofficial)', s)
+          assert n, 'Nama aplikasi tidak ditemukan di gradle.properties'
+          p.write_text(s)
+          main = pathlib.Path('zl/ZalithLauncher/src/main')
+          d = main / 'res/drawable-nodpi'; d.mkdir(parents=True, exist_ok=True)
+          shutil.copy('xevora-logo-ungu.png', d / 'xevora_icon.png')
+          m = main / 'AndroidManifest.xml'
+          x, n = re.subn(r'android:(icon|roundIcon)="[^"]*"', r'android:\1="@drawable/xevora_icon"', m.read_text())
+          assert n, 'Ikon tidak ditemukan di manifest'
+          m.write_text(x)
+          PY
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '21' }
+      - name: Build APK
+        working-directory: zl
+        run: |
+          chmod +x gradlew
+          ./gradlew :ZalithLauncher:assembleDebug -Darch=${{ matrix.arch }}
+      - uses: actions/upload-artifact@v5
+        with:
+          name: XevoraLauncher-${{ matrix.bit }}
+          path: zl/ZalithLauncher/build/outputs/apk/debug/*.apk
